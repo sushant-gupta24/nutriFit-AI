@@ -1,0 +1,4 @@
+project_id = "nutrifit-ai"
+
+[functions.nutrifit-assistant]
+verify_jwt = true
