@@ -34,7 +34,7 @@ export function AssistantPage() {
       const end = new Date(start)
       end.setDate(end.getDate() + 1)
       const [logsResult, kitchensResult, targetResult, profileResult, foodResult, nutritionResult] = await Promise.all([
-        supabase.from('food_logs').select('food_id, nutrition_id, servings').gte('logged_at', start.toISOString()).lt('logged_at', end.toISOString()),
+        supabase.from('food_logs').select('food_id, nutrition_id, label_nutrition, servings').gte('logged_at', start.toISOString()).lt('logged_at', end.toISOString()),
         supabase.from('kitchen_items').select('name, quantity, unit, food_id').order('name'),
         supabase.from('user_preferences').select('preference_value').eq('user_id', user.id).eq('preference_key', 'nutrition_targets').maybeSingle(),
         supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
@@ -42,7 +42,7 @@ export function AssistantPage() {
         supabase.from('food_nutrition').select('*'),
       ])
       if (!active) return
-      const foodLogs = (logsResult.data ?? []) as { food_id: string | null; nutrition_id: string | null; servings: number }[]
+      const foodLogs = (logsResult.data ?? []) as { food_id: string | null; nutrition_id: string | null; label_nutrition: { calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null } | null; servings: number }[]
       const foodRows = (foodResult.data ?? []) as Food[]
       const nutritionRows = (nutritionResult.data ?? []) as FoodNutrition[]
       const nutritionOptionsByFood = new Map<string, FoodNutrition[]>()
@@ -57,6 +57,14 @@ export function AssistantPage() {
       let proteinConsumed = 0
       const intake = { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0 }
       for (const log of foodLogs) {
+        if (log.label_nutrition) {
+          const servings = Number(log.servings)
+          caloriesConsumed += log.label_nutrition.calories * servings
+          proteinConsumed += log.label_nutrition.protein_g * servings
+          for (const nutrient of ['calories', 'protein_g', 'carbs_g', 'fat_g'] as const) intake[nutrient] += log.label_nutrition[nutrient] * servings
+          intake.fiber_g += (log.label_nutrition.fiber_g ?? 0) * servings
+          continue
+        }
         const food = log.food_id ? foodsById.get(log.food_id) : undefined
         if (!food || food.source === 'ai_estimate') continue
         const legacyOptions = food.nutritionOptions ?? []

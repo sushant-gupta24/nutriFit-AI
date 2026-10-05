@@ -5,6 +5,7 @@ export type HistoryRecord = {
   id: string
   food_id: string | null
   nutrition_id?: string | null
+  label_nutrition?: { calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null } | null
   food_name: string
   meal_type: string | null
   servings: number

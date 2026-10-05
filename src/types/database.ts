@@ -3,12 +3,14 @@ export type FitnessGoal = 'weight_loss' | 'weight_gain' | 'muscle_gain' | 'maint
 export type DietType = 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other'
 export type ActivityLevel = 'sedentary' | 'lightly_active' | 'moderately_active' | 'very_active' | 'extremely_active'
 export type MealType = 'breakfast' | 'lunch' | 'snack' | 'dinner'
+export type FoodType = 'direct' | 'raw_ingredient' | 'prepared_dish' | 'packaged'
 
 export type Food = {
   id: string
   name: string
   brand: string | null
   source: string
+  food_type: FoodType | null
   category: string | null
   seasonal_seasons: string[]
   local_regions: string[]
@@ -31,6 +33,22 @@ export type FoodNutrition = {
   is_default: boolean
   micronutrients: Record<string, number>
   created_at: string
+}
+
+export type Recipe = {
+  id: string
+  name: string
+  description: string | null
+  instructions: string
+  servings: number
+  created_at: string
+}
+
+export type RecipeIngredient = {
+  id: string
+  recipe_id: string
+  food_id: string
+  quantity_g: number
 }
 
 export type Exercise = {
@@ -92,7 +110,9 @@ export interface Database {
       user_preferences: Table<{ id: string; user_id: string; preference_key: string; preference_value: unknown; created_at: string; updated_at: string }>
       foods: Table<Food>
       food_nutrition: Table<FoodNutrition>
-      food_logs: Table<{ id: string; user_id: string; food_id: string | null; nutrition_id: string | null; logged_at: string; meal_type: MealType | 'other' | null; servings: number; notes: string | null; created_at: string }>
+      recipes: Table<Recipe>
+      recipe_ingredients: Table<RecipeIngredient>
+      food_logs: Table<{ id: string; user_id: string; food_id: string | null; nutrition_id: string | null; label_nutrition: { calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null; micronutrients: Record<string, number> } | null; logged_at: string; meal_type: MealType | 'other' | null; servings: number; notes: string | null; created_at: string }>
       meals: Table<{ id: string; user_id: string; name: string; description: string | null; meal_date: string | null; created_at: string }>
       recommendations: Table<{ id: string; user_id: string; category: string; title: string; details: string; created_at: string }>
       exercises: Table<Exercise>

@@ -81,14 +81,14 @@ export function Dashboard() {
       const weekStart = new Date(todayStart)
       weekStart.setDate(weekStart.getDate() - 6)
       const [foodLogResult, waterLogResult] = await Promise.all([
-        supabase.from('food_logs').select('id, food_id, nutrition_id, meal_type, servings, logged_at, notes').gte('logged_at', weekStart.toISOString()).lt('logged_at', tomorrowStart.toISOString()),
+        supabase.from('food_logs').select('id, food_id, nutrition_id, label_nutrition, meal_type, servings, logged_at, notes').gte('logged_at', weekStart.toISOString()).lt('logged_at', tomorrowStart.toISOString()),
         supabase.from('water_logs').select('amount_ml').gte('logged_at', todayStart.toISOString()).lt('logged_at', tomorrowStart.toISOString()),
       ])
       if (!active) return
       if (foodLogResult.error || waterLogResult.error) {
         setError(previous => previous || 'We couldn’t load today’s food and water logs.')
       } else {
-        const foodLogs = (foodLogResult.data ?? []) as { id: string; food_id: string | null; nutrition_id: string | null; meal_type: string | null; servings: number; logged_at: string; notes: string | null }[]
+        const foodLogs = (foodLogResult.data ?? []) as { id: string; food_id: string | null; nutrition_id: string | null; label_nutrition: { calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null } | null; meal_type: string | null; servings: number; logged_at: string; notes: string | null }[]
         const foodIds = [...new Set(foodLogs.flatMap(log => log.food_id ? [log.food_id] : []))]
         let foods: { id: string; name: string; source: string }[] = []
         let nutritionRows: { id: string; food_id: string; calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null }[] = []
@@ -122,17 +122,18 @@ export function Dashboard() {
           const nutrition = log.food_id && sourcesByFoodId.get(log.food_id) === 'ai_estimate'
             ? undefined
             : log.nutrition_id ? nutritionById.get(log.nutrition_id) : log.food_id ? nutritionByFoodId.get(log.food_id) : undefined
+          const values = log.label_nutrition ?? nutrition
           const asNumber = (value: number | null | undefined) => value == null ? null : Number(value)
           return {
             id: log.id,
             name: (log.food_id && namesById.get(log.food_id)) || log.notes || 'Food entry',
             meal_type: log.meal_type,
             servings: Number(log.servings),
-            calories: asNumber(nutrition?.calories),
-            protein_g: asNumber(nutrition?.protein_g),
-            carbs_g: asNumber(nutrition?.carbs_g),
-            fat_g: asNumber(nutrition?.fat_g),
-            fiber_g: asNumber(nutrition?.fiber_g),
+            calories: asNumber(values?.calories),
+            protein_g: asNumber(values?.protein_g),
+            carbs_g: asNumber(values?.carbs_g),
+            fat_g: asNumber(values?.fat_g),
+            fiber_g: asNumber(values?.fiber_g),
           }
         })
         const todayIds = new Set(foodLogs.filter(log => new Date(log.logged_at) >= todayStart && new Date(log.logged_at) < tomorrowStart).map(log => log.id))
@@ -144,6 +145,7 @@ export function Dashboard() {
           id: log.id,
           food_id: raw?.food_id ?? null,
           nutrition_id: raw?.nutrition_id ?? null,
+          label_nutrition: raw?.label_nutrition ?? null,
           food_name: log.name,
           meal_type: log.meal_type,
           servings: log.servings,

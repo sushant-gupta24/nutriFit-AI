@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 
 import {
   calculateFoodNutrition,
+  calculateRecipeNutrition,
   draftFoodCandidates,
   createFoodLogPayload,
   preferredFoodNutrition,
+  matchCatalogFoodName,
+  matchRecipes,
+  processMatchedFood,
   searchCatalogFoods,
   usableFoodNutrition,
   validateFoodLogInput,
@@ -75,10 +79,21 @@ test('food log payload records the selected catalog serving and quantity', () =>
     user_id: 'user-1',
     food_id: 'lentils',
     nutrition_id: 'n-lentils',
+    label_nutrition: null,
     meal_type: 'lunch',
     servings: 2,
     logged_at: '2026-09-28T12:00:00.000Z',
   });
+  const labelPayload = createFoodLogPayload({
+    userId: 'user-1', foodId: 'unverified', nutritionId: null, meal: 'snack', quantity: 1,
+    labelNutrition: { calories: 120, protein_g: 4, carbs_g: 20, fat_g: 3, fiber_g: null, micronutrients: {} },
+  });
+  assert.equal(labelPayload.nutrition_id, null);
+  assert.equal(labelPayload.label_nutrition.calories, 120);
+  assert.throws(() => createFoodLogPayload({
+    userId: 'user-1', foodId: 'unverified', nutritionId: null, meal: 'snack', quantity: 1,
+    labelNutrition: { calories: -1, protein_g: 4, carbs_g: 20, fat_g: 3, fiber_g: null, micronutrients: {} },
+  }), /non-negative/);
   assert.throws(() => createFoodLogPayload({ userId: 'user-1', foodId: 'lentils', nutritionId: '', meal: 'lunch', quantity: 2 }), /catalog serving/);
 });
 
@@ -91,6 +106,42 @@ test('text parsing creates catalog candidates and never supplies nutrition', () 
   assert.equal(candidates[1].unit, 'servings');
   assert.equal('calories' in candidates[0], false);
   assert.equal(draftFoodCandidates('one banana', foods)[0].foodId, null);
+});
+
+test('text extraction preserves every food phrase and leaves uncertain names editable', () => {
+  const availableFoods = [
+    ...foods,
+    { ...foods[0], id: 'potato', name: 'Potato', food_type: 'raw_ingredient', nutrition: null },
+    { ...foods[0], id: 'tomato', name: 'Tomato', food_type: 'raw_ingredient', nutrition: null },
+    { ...foods[0], id: 'peas', name: 'Peas', food_type: 'raw_ingredient', nutrition: null },
+  ];
+  const candidates = draftFoodCandidates('I have potato, tomato and peas, plus dragon fruit', availableFoods);
+  assert.deepEqual(candidates.map(candidate => candidate.foodName), ['Potato', 'Tomato', 'Peas', 'dragon fruit']);
+  assert.deepEqual(candidates.map(candidate => candidate.foodId), ['potato', 'tomato', 'peas', null]);
+  assert.equal(matchCatalogFoodName('potato', availableFoods).id, 'potato');
+  assert.equal(candidates[3].foodName, 'dragon fruit');
+});
+
+test('recipe matching ranks overlap and calculates only from verified gram-based servings', () => {
+  const potato = { ...foods[0], id: 'potato', name: 'Potato', food_type: 'raw_ingredient', nutrition: { ...foods[0].nutrition, id: 'potato-nutrition', food_id: 'potato', calories: 80, protein_g: 2, carbs_g: 18, fat_g: 0, fiber_g: 2, serving_size: '100 g' } };
+  const tomato = { ...foods[0], id: 'tomato', name: 'Tomato', food_type: 'raw_ingredient', nutrition: { ...foods[0].nutrition, id: 'tomato-nutrition', food_id: 'tomato', calories: 18, protein_g: 1, carbs_g: 4, fat_g: 0, fiber_g: 1, serving_size: '100g' } };
+  const recipes = [
+    { id: 'stew', name: 'Potato tomato stew', description: null, instructions: 'Cook.', servings: 2, created_at: '' },
+    { id: 'potatoes', name: 'Potatoes', description: null, instructions: 'Cook.', servings: 1, created_at: '' },
+  ];
+  const ingredients = [
+    { id: 'a', recipe_id: 'stew', food_id: 'potato', quantity_g: 200 },
+    { id: 'b', recipe_id: 'stew', food_id: 'tomato', quantity_g: 100 },
+    { id: 'c', recipe_id: 'potatoes', food_id: 'potato', quantity_g: 100 },
+  ];
+  const matches = matchRecipes(recipes, ingredients, ['potato', 'tomato']);
+  assert.deepEqual(matches.map(item => item.recipe.id), ['stew', 'potatoes']);
+  assert.equal(matches[0].matchingIngredients, 2);
+  const nutrition = calculateRecipeNutrition(recipes[0], ingredients, [potato, tomato]);
+  assert.equal(nutrition.available, true);
+  assert.equal(nutrition.total.calories, 178);
+  assert.equal(nutrition.perServing.calories, 89);
+  assert.equal(calculateRecipeNutrition(recipes[0], ingredients, [{ ...tomato, nutrition: { ...tomato.nutrition, serving_size: '1 cup' } }, potato]).available, false);
 });
 
 test('diet and allergen filtering is conservative with incomplete data', () => {
@@ -151,6 +202,11 @@ test('multiple servings require an explicit default or a user choice', () => {
   assert.equal(preferredFoodNutrition([foods[0].nutrition, alternate]), null);
   assert.equal(preferredFoodNutrition([{ ...foods[0].nutrition, is_default: true }, alternate]).id, 'n-lentils');
   assert.equal(preferredFoodNutrition([foods[0].nutrition]).id, 'n-lentils');
+  const food = { ...foods[0], food_type: 'direct', nutrition: null, nutritionOptions: [alternate, foods[0].nutrition] };
+  assert.equal(processMatchedFood(food, 1).action, 'choose_serving');
+  const chosen = processMatchedFood(food, 2, alternate.id);
+  assert.equal(chosen.action, 'calculate_nutrition');
+  assert.equal(chosen.amount.calories, alternate.calories * 2);
 });
 
 test('recommendations do not exceed recorded whole-serving availability', () => {
@@ -182,4 +238,18 @@ test('kitchen item payload validates and preserves owner, quantity, and unit', (
   assert.equal(payload.unit, 'cups');
   assert.throws(() => createKitchenItemPayload({ userId: 'user-1', foodId: null, name: 'Rice', quantity: -1, unit: 'cups' }), /Quantity/);
   assert.throws(() => createKitchenItemPayload({ userId: '', foodId: null, name: 'Rice', quantity: 1, unit: 'cups' }), /signed-in user/);
+});
+
+test('matched foods route through classification and only calculate from verified catalog nutrition', () => {
+  const direct = { ...foods[0], food_type: 'direct' };
+  const directResult = processMatchedFood(direct, 2);
+  assert.equal(directResult.action, 'calculate_nutrition');
+  assert.equal(directResult.amount.calories, 460);
+
+  assert.equal(processMatchedFood({ ...foods[0], food_type: 'raw_ingredient' }, 1).action, 'find_recipes');
+  assert.equal(processMatchedFood({ ...foods[0], food_type: 'prepared_dish' }, 1).action, 'calculate_nutrition');
+  assert.equal(processMatchedFood({ ...foods[3], food_type: 'packaged' }, 1).action, 'scan_nutrition_label');
+  assert.equal(processMatchedFood({ ...foods[3], food_type: 'prepared_dish' }, 1).action, 'nutrition_unavailable');
+  assert.equal(processMatchedFood({ ...direct, source: 'ai_estimate' }, 1).action, 'nutrition_unavailable');
+  assert.equal(processMatchedFood({ ...foods[0], food_type: null }, 1).action, 'classification_required');
 });

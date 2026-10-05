@@ -24,24 +24,26 @@ function localDateTimeInput(value: string) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 }
 
-function recordToHistory(log: { id: string; food_id: string | null; nutrition_id: string | null; meal_type: string | null; servings: number; logged_at: string; notes: string | null }, foodsById: Map<string, HistoryCatalogFood>, nutritionById: Map<string, FoodNutrition>, nutritionByFoodId: Map<string, FoodNutrition>): HistoryRecord {
+function recordToHistory(log: { id: string; food_id: string | null; nutrition_id: string | null; label_nutrition: { calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null } | null; meal_type: string | null; servings: number; logged_at: string; notes: string | null }, foodsById: Map<string, HistoryCatalogFood>, nutritionById: Map<string, FoodNutrition>, nutritionByFoodId: Map<string, FoodNutrition>): HistoryRecord {
   const food = log.food_id ? foodsById.get(log.food_id) : undefined
   const nutrition = food?.source === 'ai_estimate'
     ? undefined
     : log.nutrition_id ? nutritionById.get(log.nutrition_id) : log.food_id ? nutritionByFoodId.get(log.food_id) : undefined
+  const values = log.label_nutrition ?? nutrition
   return {
     id: log.id,
     food_id: log.food_id,
     nutrition_id: log.nutrition_id,
+    label_nutrition: log.label_nutrition,
     food_name: food?.name ?? log.notes ?? 'Unlinked food',
     meal_type: log.meal_type,
     servings: Number(log.servings),
     logged_at: log.logged_at,
-    calories: nutrition ? Number(nutrition.calories) : null,
-    protein_g: nutrition ? Number(nutrition.protein_g) : null,
-    carbs_g: nutrition ? Number(nutrition.carbs_g) : null,
-    fat_g: nutrition ? Number(nutrition.fat_g) : null,
-    fiber_g: nutrition?.fiber_g == null ? null : Number(nutrition.fiber_g),
+    calories: values ? Number(values.calories) : null,
+    protein_g: values ? Number(values.protein_g) : null,
+    carbs_g: values ? Number(values.carbs_g) : null,
+    fat_g: values ? Number(values.fat_g) : null,
+    fiber_g: values?.fiber_g == null ? null : Number(values.fiber_g),
   }
 }
 
@@ -79,7 +81,7 @@ export function HistoryPage() {
     const rangeStart = range.start < weekStart ? range.start : weekStart
     const rangeEnd = range.endExclusive > weekEnd ? range.endExclusive : weekEnd
     const [logsResult, profileResult, preferenceResult, foodResult, nutritionResult] = await Promise.all([
-      supabase.from('food_logs').select('id, food_id, nutrition_id, meal_type, servings, logged_at, notes').gte('logged_at', rangeStart.toISOString()).lt('logged_at', rangeEnd.toISOString()).order('logged_at', { ascending: false }).limit(3000),
+      supabase.from('food_logs').select('id, food_id, nutrition_id, label_nutrition, meal_type, servings, logged_at, notes').gte('logged_at', rangeStart.toISOString()).lt('logged_at', rangeEnd.toISOString()).order('logged_at', { ascending: false }).limit(3000),
       supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
       supabase.from('user_preferences').select('preference_value').eq('user_id', user.id).eq('preference_key', 'nutrition_targets').maybeSingle(),
       supabase.from('foods').select('*').order('name'),
@@ -98,7 +100,7 @@ export function HistoryPage() {
     const foodsById = new Map(foodsWithServings.map(food => [food.id, food]))
     const nutritionById = new Map(nutritionRows.map(item => [item.id, item]))
     const nutritionByFoodId = new Map([...nutritionByFood].flatMap(([foodId, options]) => options.length === 1 ? [[foodId, options[0]] as const] : []))
-    const rows = (logsResult.data ?? []) as { id: string; food_id: string | null; nutrition_id: string | null; meal_type: string | null; servings: number; logged_at: string; notes: string | null }[]
+    const rows = (logsResult.data ?? []) as { id: string; food_id: string | null; nutrition_id: string | null; label_nutrition: { calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null } | null; meal_type: string | null; servings: number; logged_at: string; notes: string | null }[]
     const mapped = rows.map(row => recordToHistory(row, foodsById, nutritionById, nutritionByFoodId))
     setRecords(mapped.filter(record => new Date(record.logged_at) >= range.start && new Date(record.logged_at) < range.endExclusive))
     setWeekRecords(mapped.filter(record => new Date(record.logged_at) >= weekStart && new Date(record.logged_at) < weekEnd))
@@ -145,6 +147,10 @@ export function HistoryPage() {
   ] as const
 
   function beginEdit(record: HistoryRecord) {
+    if (record.label_nutrition) {
+      setError('Package-label entries are kept as confirmed snapshots. Delete and re-add one to correct its label values.')
+      return
+    }
     const source = record.nutrition_id
     const food = catalog.find(item => item.id === record.food_id)
     setEditId(record.id)

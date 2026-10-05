@@ -52,7 +52,7 @@ create table if not exists public.foods (
   id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(name) between 1 and 200),
   brand text,
-  source text not null default 'manual' check (source in ('manual', 'usda', 'open_food_facts', 'ai_estimate')),
+  source text not null default 'manual' check (source in ('manual', 'usda', 'open_food_facts', 'licensed', 'approved_dataset', 'packaged', 'ai_estimate')),
   category text,
   seasonal_seasons text[] not null default '{}',
   local_regions text[] not null default '{}',
@@ -79,12 +79,19 @@ create table if not exists public.food_nutrition (
 
 -- Additive upgrades for projects that already applied the initial schema.
 alter table public.foods add column if not exists category text;
+alter table public.foods add column if not exists food_type text;
 alter table public.foods add column if not exists seasonal_seasons text[] not null default '{}';
 alter table public.foods add column if not exists local_regions text[] not null default '{}';
 alter table public.foods add column if not exists is_vegetarian boolean;
 alter table public.foods add column if not exists is_vegan boolean;
 alter table public.foods add column if not exists allergens text[] not null default '{}';
 alter table public.foods add column if not exists allergen_data_complete boolean not null default false;
+alter table public.foods drop constraint if exists foods_food_type_check;
+alter table public.foods add constraint foods_food_type_check
+  check (food_type is null or food_type in ('direct', 'raw_ingredient', 'prepared_dish', 'packaged'));
+alter table public.foods drop constraint if exists foods_source_check;
+alter table public.foods add constraint foods_source_check
+  check (source in ('manual', 'usda', 'open_food_facts', 'licensed', 'approved_dataset', 'packaged', 'ai_estimate'));
 alter table public.food_nutrition add column if not exists micronutrients jsonb not null default '{}'::jsonb;
 alter table public.food_nutrition add column if not exists is_default boolean not null default false;
 alter table public.food_nutrition drop constraint if exists food_nutrition_food_id_key;
@@ -92,6 +99,25 @@ alter table public.food_nutrition drop constraint if exists food_nutrition_food_
 alter table public.food_nutrition add constraint food_nutrition_food_and_id_unique unique (food_id, id);
 create index if not exists food_nutrition_food_id_idx on public.food_nutrition(food_id);
 create unique index if not exists food_nutrition_one_default_per_food_idx on public.food_nutrition(food_id) where is_default;
+
+create table if not exists public.recipes (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(name) between 1 and 200),
+  description text,
+  instructions text not null,
+  servings integer not null check (servings > 0),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.recipe_ingredients (
+  id uuid primary key default gen_random_uuid(),
+  recipe_id uuid not null references public.recipes(id) on delete cascade,
+  food_id uuid not null references public.foods(id) on delete restrict,
+  quantity_g numeric(10,2) not null check (quantity_g > 0)
+);
+
+create index if not exists recipe_ingredients_recipe_id_idx on public.recipe_ingredients(recipe_id);
+create index if not exists recipe_ingredients_food_id_idx on public.recipe_ingredients(food_id);
 
 create table if not exists public.food_logs (
   id uuid primary key default gen_random_uuid(),
@@ -102,7 +128,22 @@ create table if not exists public.food_logs (
   meal_type text check (meal_type is null or meal_type in ('breakfast', 'lunch', 'dinner', 'snack', 'other')),
   servings numeric(8,2) not null default 1 check (servings > 0),
   notes text check (notes is null or char_length(notes) <= 2000),
+  label_nutrition jsonb,
   created_at timestamptz not null default now()
+);
+
+alter table public.food_logs add column if not exists label_nutrition jsonb;
+alter table public.food_logs drop constraint if exists food_logs_label_nutrition_valid;
+alter table public.food_logs add constraint food_logs_label_nutrition_valid check (
+  label_nutrition is null or (
+    jsonb_typeof(label_nutrition) = 'object'
+    and label_nutrition ?& array['calories', 'protein_g', 'carbs_g', 'fat_g']
+    and case when jsonb_typeof(label_nutrition -> 'calories') = 'number' then (label_nutrition ->> 'calories')::numeric >= 0 else false end
+    and case when jsonb_typeof(label_nutrition -> 'protein_g') = 'number' then (label_nutrition ->> 'protein_g')::numeric >= 0 else false end
+    and case when jsonb_typeof(label_nutrition -> 'carbs_g') = 'number' then (label_nutrition ->> 'carbs_g')::numeric >= 0 else false end
+    and case when jsonb_typeof(label_nutrition -> 'fat_g') = 'number' then (label_nutrition ->> 'fat_g')::numeric >= 0 else false end
+    and (not (label_nutrition ? 'fiber_g') or label_nutrition -> 'fiber_g' = 'null'::jsonb or case when jsonb_typeof(label_nutrition -> 'fiber_g') = 'number' then (label_nutrition ->> 'fiber_g')::numeric >= 0 else false end)
+  )
 );
 
 alter table public.food_logs add column if not exists nutrition_id uuid references public.food_nutrition(id) on delete set null;
@@ -260,6 +301,8 @@ alter table public.profiles enable row level security;
 alter table public.user_preferences enable row level security;
 alter table public.foods enable row level security;
 alter table public.food_nutrition enable row level security;
+alter table public.recipes enable row level security;
+alter table public.recipe_ingredients enable row level security;
 alter table public.food_logs enable row level security;
 alter table public.meals enable row level security;
 alter table public.recommendations enable row level security;
@@ -297,11 +340,15 @@ drop policy if exists "foods_read_catalog" on public.foods;
 create policy "foods_read_catalog" on public.foods for select to anon, authenticated using (true);
 drop policy if exists "food_nutrition_read_catalog" on public.food_nutrition;
 create policy "food_nutrition_read_catalog" on public.food_nutrition for select to anon, authenticated using (true);
+drop policy if exists "recipes_read_catalog" on public.recipes;
+create policy "recipes_read_catalog" on public.recipes for select to anon, authenticated using (true);
+drop policy if exists "recipe_ingredients_read_catalog" on public.recipe_ingredients;
+create policy "recipe_ingredients_read_catalog" on public.recipe_ingredients for select to anon, authenticated using (true);
 drop policy if exists "exercises_read_catalog" on public.exercises;
 create policy "exercises_read_catalog" on public.exercises for select to anon, authenticated using (true);
 drop policy if exists "exercise_videos_read_catalog" on public.exercise_videos;
 create policy "exercise_videos_read_catalog" on public.exercise_videos for select to anon, authenticated using (true);
 
 -- Minimal API grants; RLS policies above still govern all private rows.
-grant select on public.foods, public.food_nutrition, public.exercises, public.exercise_videos to anon, authenticated;
+grant select on public.foods, public.food_nutrition, public.recipes, public.recipe_ingredients, public.exercises, public.exercise_videos to anon, authenticated;
 grant select, insert, update, delete on public.profiles, public.user_preferences, public.food_logs, public.meals, public.recommendations, public.water_logs, public.kitchen_items, public.grocery_items to authenticated;

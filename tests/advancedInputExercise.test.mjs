@@ -43,6 +43,13 @@ test('recognition failures and unknown foods stay unconfirmed, while catalog mat
   const unknownCandidate = mapRecognitionCandidates([{ food_id: null, name: 'Unknown item' }], foods);
   assert.match(validateRecognitionConfirmation(unknownCandidate), /every detected item/);
   assert.equal(validateRecognitionConfirmation([candidate]), null);
+
+  const potato = { ...foods[0], id: 'potato', name: 'Potato', food_type: 'raw_ingredient', nutrition: null, nutritionOptions: [] };
+  const [rawIngredient] = mapRecognitionCandidates([{ food_id: null, name: 'Potato', confidence: 0.42 }], [...foods, potato]);
+  assert.equal(rawIngredient.foodId, 'potato');
+  assert.equal(rawIngredient.nutritionId, '');
+  assert.equal(rawIngredient.confidence, 0.42);
+  assert.equal(validateRecognitionConfirmation([rawIngredient]), null);
 });
 
 test('unsupported browser speech recognition has a graceful feature-detection state', () => {
